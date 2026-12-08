@@ -39,6 +39,9 @@ func ExampleFunc(ctx context.Context)  {
 }
 ```
 
+> Note: For best striping throughput, bind a separate `int32` probe per goroutine via `ContextWithProbe`.
+> Sharing a `ctx` across goroutines is race-safe (probe reads/writes are atomic) but reduces striping efficiency.
+
 ## Benchmark
 
 running on MacOS powered by Intel [Coffee Lake](https://en.wikichip.org/wiki/intel/microarchitectures/coffee_lake) 6

@@ -10,28 +10,52 @@ type LongAdder struct {
 }
 
 func (l *LongAdder) Add(ctx context.Context, x int64) {
-	cs, _ := l.cells.Load().([]*cell)
+	_, cs := l.loadCells()
 	if cs == nil {
 		b := atomic.LoadInt64(&l.base)
 		if l.casBase(b, b+x) {
 			return
 		}
 	}
-	index := getProbe(ctx)
+	var probePtr *int32
+	if pc, ok := ctx.(*probeContext); ok {
+		probePtr = pc.probe
+	} else if ctx != nil && ctx != backgroundCtx {
+		probePtr = getProbePtrSlow(ctx)
+	}
+	if probePtr == nil {
+		l.addWithPooledProbe(cs, x)
+		return
+	}
+	index := atomic.LoadInt32(probePtr)
 	if cs == nil {
-		l.longAccumulate(ctx, x, nil, true, index)
+		l.longAccumulate(probePtr, x, nil, true, index)
 		return
 	}
-	m := int32(len(cs)) - 1
-	if m < 0 {
-		l.longAccumulate(ctx, x, nil, true, index)
-		return
-	}
-	c := cs[index&m]
+	c := cs[index&int32(len(cs)-1)]
 	v := atomic.LoadInt64(&c.value)
 	if !c.cas(v, v+x) {
-		l.longAccumulate(ctx, x, nil, false, index)
+		l.longAccumulate(probePtr, x, nil, false, index)
 	}
+}
+
+func (l *LongAdder) addWithPooledProbe(cs []*cell, x int64) {
+	probePtr, ok := probePool.Get().(*int32)
+	if !ok {
+		probePtr = newPooledProbe()
+	}
+	index := *probePtr
+	if cs == nil {
+		l.longAccumulate(probePtr, x, nil, true, index)
+		probePool.Put(probePtr)
+		return
+	}
+	c := cs[index&int32(len(cs)-1)]
+	v := atomic.LoadInt64(&c.value)
+	if !c.cas(v, v+x) {
+		l.longAccumulate(probePtr, x, nil, false, index)
+	}
+	probePool.Put(probePtr)
 }
 
 // Increment Equivalent to add(1)
@@ -45,7 +69,7 @@ func (l *LongAdder) Decrement(ctx context.Context) {
 }
 
 func (l *LongAdder) Sum() int64 {
-	cs, _ := l.cells.Load().([]*cell)
+	_, cs := l.loadCells()
 	sum := atomic.LoadInt64(&l.base)
 	for _, c := range cs {
 		sum += atomic.LoadInt64(&c.value)
@@ -54,7 +78,7 @@ func (l *LongAdder) Sum() int64 {
 }
 
 func (l *LongAdder) Reset() {
-	cs, _ := l.cells.Load().([]*cell)
+	_, cs := l.loadCells()
 	atomic.StoreInt64(&l.base, 0)
 	for _, c := range cs {
 		c.reset(0)
@@ -62,7 +86,7 @@ func (l *LongAdder) Reset() {
 }
 
 func (l *LongAdder) SumThenRest() int64 {
-	cs, _ := l.cells.Load().([]*cell)
+	_, cs := l.loadCells()
 	sum := atomic.SwapInt64(&l.base, 0)
 	for _, c := range cs {
 		sum += c.getAndSet(0)
