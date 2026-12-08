@@ -17,13 +17,17 @@ func (l *LongAdder) Add(ctx context.Context, x int64) {
 			return
 		}
 	}
-	probePtr := getProbePtr(ctx)
-	var index int32
-	if probePtr != nil {
-		index = atomic.LoadInt32(probePtr)
-	} else {
-		index = stackProbe()
+	var probePtr *int32
+	if pc, ok := ctx.(*probeContext); ok {
+		probePtr = pc.probe
+	} else if ctx != nil && ctx != backgroundCtx {
+		probePtr = getProbePtrSlow(ctx)
 	}
+	if probePtr == nil {
+		l.addWithPooledProbe(cs, x)
+		return
+	}
+	index := atomic.LoadInt32(probePtr)
 	if cs == nil {
 		l.longAccumulate(probePtr, x, nil, true, index)
 		return
@@ -33,6 +37,25 @@ func (l *LongAdder) Add(ctx context.Context, x int64) {
 	if !c.cas(v, v+x) {
 		l.longAccumulate(probePtr, x, nil, false, index)
 	}
+}
+
+func (l *LongAdder) addWithPooledProbe(cs []*cell, x int64) {
+	probePtr, ok := probePool.Get().(*int32)
+	if !ok {
+		probePtr = newPooledProbe()
+	}
+	index := *probePtr
+	if cs == nil {
+		l.longAccumulate(probePtr, x, nil, true, index)
+		probePool.Put(probePtr)
+		return
+	}
+	c := cs[index&int32(len(cs)-1)]
+	v := atomic.LoadInt64(&c.value)
+	if !c.cas(v, v+x) {
+		l.longAccumulate(probePtr, x, nil, false, index)
+	}
+	probePool.Put(probePtr)
 }
 
 // Increment Equivalent to add(1)

@@ -3,6 +3,7 @@ package adder
 import (
 	"context"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"unsafe"
 )
@@ -64,11 +65,6 @@ func (s *striped64) longAccumulate(probePtr *int32, x int64, fn func(int64, int6
 			c := cs[(n-1)&int(index)]
 			if !wasUncontended { // CAS already known to fail
 				wasUncontended = true // Continue after rehash
-				if probePtr == nil && n < runtime.GOMAXPROCS(0)<<1 && atomic.LoadInt32(&s.cellsBusy) == 0 && s.casCellsBusy() {
-					s.growCells(p, cs)
-					collide = false
-					continue
-				}
 				index = advanceProbe(probePtr, index)
 				continue
 			}
@@ -118,7 +114,12 @@ func (s *striped64) longAccumulate(probePtr *int32, x int64, fn func(int64, int6
 
 var (
 	probeKey       = &probeKeyType{}
+	backgroundCtx  = context.Background()
 	probeGenerator uint32
+	// probePool stores per-P *int32 probes for callers that do not bind a probe
+	// via ContextWithProbe. sync.Pool's per-P private slot keeps probes local to
+	// each P so collisions converge to zero without cross-core contention.
+	probePool sync.Pool
 )
 
 type probeKeyType struct{}
@@ -145,18 +146,8 @@ func ContextWithProbe(ctx context.Context, val *int32) context.Context {
 	}
 }
 
-func getProbePtr(ctx context.Context) *int32 {
-	if pc, ok := ctx.(*probeContext); ok {
-		return pc.probe
-	}
-	return getProbePtrSlow(ctx)
-}
-
 //go:noinline
 func getProbePtrSlow(ctx context.Context) *int32 {
-	if ctx == nil {
-		return nil
-	}
 	val, _ := ctx.Value(probeKey).(*int32)
 	return val
 }
@@ -172,19 +163,9 @@ func nextProbe() int32 {
 	return int32(p)
 }
 
-// stackProbe derives a cheap, lock-free per-goroutine hash from the current
-// goroutine's stack address when no probe was bound to ctx.
-// Shifting by 11 targets Go's 2KB minimum stack granularity, and XOR-folding
-// with >>1 and >>3 spreads 2KB, 4KB, 8KB, and 16KB stack strides across stripes.
-func stackProbe() int32 {
-	var anchor uintptr
-	addr := uint64(uintptr(unsafe.Pointer(&anchor)))
-	u := uint32(addr>>11) ^ uint32(addr>>27)
-	h := u ^ (u >> 1) ^ (u >> 3)
-	if h == 0 {
-		return 1
-	}
-	return int32(h)
+func newPooledProbe() *int32 {
+	v := nextProbe()
+	return &v
 }
 
 func initProbe(val *int32) int32 {
