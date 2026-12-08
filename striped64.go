@@ -113,7 +113,7 @@ func initProbe(ctx context.Context) int32 {
 	val, _ := ctx.Value(probeKey).(*int32)
 	probe := rand.Int31()
 	if val != nil {
-		*val = probe
+		atomic.StoreInt32(val, probe)
 	}
 	return probe
 }
@@ -122,19 +122,18 @@ func getProbe(ctx context.Context) int32 {
 	val, ok := ctx.Value(probeKey).(*int32)
 	if val == nil || !ok {
 		return 0
-	} else {
-		return *val
 	}
+	return atomic.LoadInt32(val)
 }
 
 func advanceProbe(ctx context.Context, probe int32) int32 {
 	probe ^= probe << 13 // xorshift
-	probe ^= probe >> 17
+	probe ^= int32(uint32(probe) >> 17)
 	probe ^= probe << 5
 
 	val, _ := ctx.Value(probeKey).(*int32)
 	if val != nil {
-		*val = probe
+		atomic.StoreInt32(val, probe)
 	}
 	return probe
 }

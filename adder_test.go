@@ -61,3 +61,28 @@ func TestResetAndSumThenRest(t *testing.T) {
 		t.Fatalf("Sum() after Reset() = %d, want 0", got)
 	}
 }
+
+func TestSharedContextConcurrentRaceFree(t *testing.T) {
+	counter := &adder.LongAdder{}
+	var sharedProbe int32
+	sharedCtx := adder.ContextWithProbe(context.Background(), &sharedProbe)
+
+	const goroutines = 8
+	const perG = 5000
+	var wg sync.WaitGroup
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < perG; j++ {
+				counter.Increment(sharedCtx)
+			}
+		}()
+	}
+	wg.Wait()
+
+	const want = int64(goroutines * perG)
+	if got := counter.Sum(); got != want {
+		t.Fatalf("Sum() with shared ctx = %d, want %d", got, want)
+	}
+}
