@@ -39,45 +39,41 @@ func ExampleFunc(ctx context.Context)  {
 }
 ```
 
-> Note: For best striping throughput, bind a separate `int32` probe per goroutine via `ContextWithProbe`.
-> Sharing a `ctx` across goroutines is race-safe (probe reads/writes are atomic) but reduces striping efficiency.
+> Note:
+> - For peak throughput (on par with Java's `LongAdder`), bind a separate `int32` probe per goroutine via `ContextWithProbe`.
+> - Passing an empty/`nil` `context.Context` falls back to a lock-free per-P `sync.Pool` probe (`0 allocs/op`, linear multi-core scaling).
+> - Sharing a `ctx` across goroutines is race-safe (probe reads/writes are atomic) but reduces striping efficiency.
 
 ## Benchmark
 
-running on MacOS powered by Intel [Coffee Lake](https://en.wikichip.org/wiki/intel/microarchitectures/coffee_lake) 6
-core 12 thread
+Running on macOS with Apple M5 Max (`darwin/arm64`, Go 1.26):
 
 ```
-$ go test -run=nothing -bench=. -cpu=1,2,4,8,16,32,64,128 -benchtime=5s
+$ go test -run=^$ -bench=. -benchmem -cpu=1,2,4,8,16 -benchtime=500ms ./...
 goos: darwin
-goarch: amd64
+goarch: arm64
 pkg: github.com/fangwentong/go-adder
-cpu: Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz
-BenchmarkLongAdder                      691230033                8.824 ns/op
-BenchmarkLongAdder-2                    687713216               18.45 ns/op
-BenchmarkLongAdder-4                    477778184               12.29 ns/op
-BenchmarkLongAdder-8                    1000000000               2.966 ns/op
-BenchmarkLongAdder-16                   1000000000               2.573 ns/op
-BenchmarkLongAdder-32                   1000000000               2.025 ns/op
-BenchmarkLongAdder-64                   1000000000               2.373 ns/op
-BenchmarkLongAdder-128                  1000000000               2.297 ns/op
-BenchmarkLongAdderEmptyCtx              519916878               12.42 ns/op
-BenchmarkLongAdderEmptyCtx-2            160806240               36.50 ns/op
-BenchmarkLongAdderEmptyCtx-4            172157611               32.71 ns/op
-BenchmarkLongAdderEmptyCtx-8            222932665               28.26 ns/op
-BenchmarkLongAdderEmptyCtx-16           231772944               26.73 ns/op
-BenchmarkLongAdderEmptyCtx-32           238532882               24.33 ns/op
-BenchmarkLongAdderEmptyCtx-64           254754256               24.61 ns/op
-BenchmarkLongAdderEmptyCtx-128          244789734               24.35 ns/op
-BenchmarkAtomicLong                     802940997                6.566 ns/op
-BenchmarkAtomicLong-2                   366768531               15.57 ns/op
-BenchmarkAtomicLong-4                   388438527               15.96 ns/op
-BenchmarkAtomicLong-8                   361224614               16.80 ns/op
-BenchmarkAtomicLong-16                  385923369               18.04 ns/op
-BenchmarkAtomicLong-32                  370266336               15.54 ns/op
-BenchmarkAtomicLong-64                  387258997               16.38 ns/op
-BenchmarkAtomicLong-128                 307278933               18.82 ns/op
+cpu: Apple M5 Max
+BenchmarkLongAdder               	146007678	         3.949 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdder-2             	281635156	         2.124 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdder-4             	567505782	         2.849 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdder-8             	1000000000	         0.5383 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdder-16            	1000000000	         0.2734 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdderEmptyCtx       	145773124	         4.020 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdderEmptyCtx-2     	145889576	         4.140 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdderEmptyCtx-4     	100000000	         5.923 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdderEmptyCtx-8     	491743825	         1.251 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLongAdderEmptyCtx-16    	945884244	         0.6582 ns/op	       0 B/op	       0 allocs/op
+BenchmarkAtomicLong              	368475204	         1.594 ns/op	       0 B/op	       0 allocs/op
+BenchmarkAtomicLong-2            	100000000	         5.538 ns/op	       0 B/op	       0 allocs/op
+BenchmarkAtomicLong-4            	100000000	         5.845 ns/op	       0 B/op	       0 allocs/op
+BenchmarkAtomicLong-8            	95194033	         6.325 ns/op	       0 B/op	       0 allocs/op
+BenchmarkAtomicLong-16           	100000000	         5.553 ns/op	       0 B/op	       0 allocs/op
 PASS
-ok      github.com/fangwentong/go-adder 177.124s
+ok  	github.com/fangwentong/go-adder	13.965s
 ```
+
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
 
